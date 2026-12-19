@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Our Hidden Valley</title>
+<script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+<script>
+// Directions: north = -Z, south = +Z, east = +X, west = -X. The house is at (0,0,0) and faces south.
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};}
+const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+const W={rand:mulberry32(7)};
+
+// ---------- Landscape height ----------
+W.h=function(x,z){
+  const north=32*Math.exp(-(x*x)/(2*38*38)-((z+50)**2)/(2*20*20));      // tall hill behind the house
+  const ridge=18*(1-smooth(-55,35,z));                                     // side ridges get lower toward the south
+  const west=ridge*Math.exp(-((x+35)**2)/(2*12*12));
+  const east=ridge*Math.exp(-((x-35)**2)/(2*12*12));
+  const bumps=0.8*Math.sin(x*0.11+1.3)*Math.sin(z*0.09)+0.4*Math.sin(x*0.31)*Math.cos(z*0.27);
+  let h=Math.min(north+west+east+bumps,28);                                 // flat hilltop for the cabin
+  h+=16*smooth(90,170,Math.hypot(x,z));                                     // distant mountains all around
+  h*=smooth(9,20,Math.hypot(x,z-1));                                        // flat yard around the house
+  return h;
+};
+W.inCabin=(x,z,m=0)=>Math.abs(x)<5+m&&Math.abs(z+50)<4+m;
+W.inHouse=(x,z,m=0)=>Math.abs(x)<6+m&&z>-4.5-m&&z<4.5+m;
+W.ground=(x,z)=>{ if(W.inCabin(x,z))return 28.2; if(Math.abs(x)<3.5&&z>4.5&&z<6.5)return 0.3; return W.h(x,z); };
+
+// ---------- Winding trail: cabin east door -> down the east ridge -> house porch ----------
+const trailCtrl=[[5.5,-48],[11,-47],[16,-51],[22,-47],[27,-41],[33,-37],[30,-30],[36,-23],[31,-16],
+  [37,-9],[32,-2],[36,4],[29,9],[22,5],[16,10],[9,8],[3,9],[0,7.2]];
+W.trail=new THREE.CatmullRomCurve3(trailCtrl.map(p=>new THREE.Vector3(p[0],0,p[1])),false,'centripetal').getSpacedPoints(700);
+W.nearTrail=(x,z,r)=>{const r2=r*r;for(const p of W.trail){const dx=p.x-x,dz=p.z-z;if(dx*dx+dz*dz<r2)return true;}return false;};
+
+W.instanced=(geo,items,mat,shadows)=>{
+  const m=new THREE.InstancedMesh(geo,mat,items.length);
+  items.forEach((it,i)=>{ if(it.isMatrix4)m.setMatrixAt(i,it); else {m.setMatrixAt(i,it[0]);m.setColorAt(i,it[1]);} });
+  m.instanceMatrix.needsUpdate=true; if(m.instanceColor)m.instanceColor.needsUpdate=true;
+  m.frustumCulled=false; m.castShadow=!!shadows; m.receiveShadow=true; return m;
+};
+
+AFRAME.registerComponent('terrain',{init(){
+  const geo=new THREE.PlaneGeometry(360,360,240,240); geo.rotateX(-Math.PI/2);
+  const pos=geo.attributes.position, col=[], c=new THREE.Color();
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i), z=pos.getZ(i), y=W.h(x,z); pos.setY(i,y);
+    const v=W.rand(); c.setHSL(0.25+v*0.06,0.55,0.30+v*0.08-Math.min(y,28)*0.003); col.push(c.r,c.g,c.b);
+  }
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3)); geo.computeVertexNormals();
+  const mesh=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true})); mesh.receiveShadow=true;
+  this.el.setObject3D('mesh',mesh);
+}});
+
+AFRAME.registerComponent('trail',{init(){
+  const R=W.rand, pts=W.trail, w=0.9, pos=[], idx=[], stones=[], d=new THREE.Object3D();
+  for(let i=0;i<pts.length;i++){
+    const a=pts[Math.max(i-1,0)], b=pts[Math.min(i+1,pts.length-1)];
+    let tx=b.x-a.x, tz=b.z-a.z; const l=Math.hypot(tx,tz)||1; tx/=l; tz/=l;
+    const nx=-tz, nz=tx, p=pts[i];
+    for(const s of [-1,1]){ const x=p.x+nx*w*s, z=p.z+nz*w*s; pos.push(x,W.h(x,z)+0.12,z); }
+    if(i>0){const k=i*2; idx.push(k-2,k-1,k, k-1,k+1,k);}
+    if(i%3===0) for(const s of [-1,1]){ if(R()<0.3)continue;
+      const x=p.x+nx*(w+0.3)*s, z=p.z+nz*(w+0.3)*s;
+      d.position.set(x,W.h(x,z)+0.05,z); d.rotation.set(R()*3,R()*3,R()*3); d.scale.set(1+R()*0.8,0.5+R()*0.4,1+R()*0.6); d.updateMatrix();
+      stones.push([d.matrix.clone(),new THREE.Color().setHSL(0.08,0.08,0.45+R()*0.2)]); }
+  }
+  const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.setIndex(idx); geo.computeVertexNormals();
+  const path=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:'#a07c55',side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
+  path.receiveShadow=true;
+  const g=new THREE.Group(); g.add(path);
+  g.add(W.instanced(new THREE.DodecahedronGeometry(0.22,0),stones,new THREE.MeshLambertMaterial({color:'#fff',flatShading:true}),false));
+  this.el.setObject3D('mesh',g);
+}});
+
+AFRAME.registerComponent('forest',{init(){
+  const R=W.rand, d=new THREE.Object3D(), trunks=[], cones=[], blobs=[];
+  for(let n=0;n<9000&&trunks.length<1800;n++){
+    const x=(R()*2-1)*170, z=(R()*2-1)*170;
+    if(Math.hypot(x,z)>170||Math.hypot(x,z-1)<13||W.inCabin(x,z,6)||Math.hypot(x+3,z+60)<5||W.nearTrail(x,z,2.6))continue;
+    const y=W.h(x,z); let p=0.15+Math.min(y/10,1)*0.75;
+    if(z>8&&z<80&&Math.abs(x)<26)p*=0.12;                                  // open sunny front meadow
+    if(R()>p)continue;
+    const conifer=R()<0.45, H=conifer?7+R()*8:5+R()*6, tH=conifer?H*0.3:H*0.45, tw=0.6+R()*0.5;
+    d.position.set(x,y-0.2,z); d.rotation.set(0,R()*6.28,0); d.scale.set(tw,tH+0.2,tw); d.updateMatrix(); trunks.push(d.matrix.clone());
+    if(conifer){ d.position.set(x,y+tH*0.6,z); d.scale.set(H*0.25,H*0.85,H*0.25); d.updateMatrix();
+      cones.push([d.matrix.clone(),new THREE.Color().setHSL(0.33+R()*0.04,0.45,0.17+R()*0.07)]); }
+    else { const r=H*0.32; d.position.set(x,y+tH+r*0.5,z); d.scale.set(r,r*0.85,r); d.updateMatrix();
+      const c=R()<0.08?new THREE.Color(R()<0.5?'#f7b6d2':'#fff0f5'):new THREE.Color().setHSL(0.24+R()*0.07,0.5,0.24+R()*0.1);
+      blobs.push([d.matrix.clone(),c]); }
+  }
+  const leaf=new THREE.MeshLambertMaterial({color:'#fff',flatShading:true}), g=new THREE.Group();
+  g.add(W.instanced(new THREE.CylinderGeometry(0.18,0.28,1,6).translate(0,0.5,0),trunks,new THREE.MeshLambertMaterial({color:'#5b3a24'}),true));
+  g.add(W.instanced(new THREE.ConeGeometry(1,1,7).translate(0,0.5,0),cones,leaf,true));
+  g.add(W.instanced(new THREE.IcosahedronGeometry(1,1),blobs,leaf,true));
+  this.el.setObject3D('mesh',g);
+}});
+
+AFRAME.registerComponent('flowers',{init(){
+  const R=W.rand, d=new THREE.Object3D(), heads=[], stems=[], grass=[];
+  const palette=['#ff6fa8','#ffd23f','#b57bff','#ffffff','#ff5a5a','#ff9f43','#7ec8ff','#f9a8d4'];
+  const ok=(x,z)=>!W.nearTrail(x,z,1.1)&&!W.inHouse(x,z,0.6)&&!W.inCabin(x,z,0.6)&&Math.hypot(x+3,z+58.5)>1.5;
+  for(let k=0;k<450;k++){
+    let cx,cz; const r=R();
+    if(r<0.4){const p=W.trail[Math.floor(R()*W.trail.length)], a=R()*6.28, dist=1.8+R()*3; cx=p.x+Math.cos(a)*dist; cz=p.z+Math.sin(a)*dist;}
+    else if(r<0.7){cx=(R()*2-1)*28; cz=6+R()*60;}
+    else {cx=(R()*2-1)*100; cz=(R()*2-1)*100;}
+    const col=palette[Math.floor(R()*palette.length)], n=5+Math.floor(R()*12);
+    for(let i=0;i<n;i++){
+      const x=cx+(R()-0.5)*3, z=cz+(R()-0.5)*3; if(!ok(x,z))continue;
+      const y=W.h(x,z), sh=0.25+R()*0.4, s=0.8+R()*0.7;
+      d.rotation.set(0,0,0); d.position.set(x,y,z); d.scale.set(1,sh,1); d.updateMatrix(); stems.push(d.matrix.clone());
+      d.position.set(x,y+sh,z); d.scale.set(s,s*0.7,s); d.rotation.set(0,R()*6.28,0); d.updateMatrix();
+      heads.push([d.matrix.clone(),new THREE.Color(col).offsetHSL((R()-0.5)*0.03,0,(R()-0.5)*0.08)]);
+    }
+  }
+  for(let i=0;i<6000;i++){
+    const x=(R()*2-1)*110, z=(R()*2-1)*110; if(!ok(x,z))continue;
+    d.position.set(x,W.h(x,z),z); d.rotation.set((R()-0.5)*0.4,R()*6.28,(R()-0.5)*0.4); d.scale.set(1,0.7+R()*1.2,1); d.updateMatrix();
+    grass.push([d.matrix.clone(),new THREE.Color().setHSL(0.24+R()*0.07,0.6,0.25+R()*0.12)]);
+  }
+  const flat=new THREE.MeshLambertMaterial({color:'#fff',flatShading:true}), g=new THREE.Group();
+  g.add(W.instanced(new THREE.CylinderGeometry(0.015,0.015,1,4).translate(0,0.5,0),stems,new THREE.MeshLambertMaterial({color:'#3f7a2a'}),false));
+  g.add(W.instanced(new THREE.IcosahedronGeometry(0.09,0),heads,flat,false));
+  g.add(W.instanced(new THREE.ConeGeometry(0.06,0.5,3).translate(0,0.25,0),grass,flat,false));
+  this.el.setObject3D('mesh',g);
+}});
+
+AFRAME.registerComponent('sunbeams',{init(){
+  const sun=new THREE.Vector3(60,100,80).normalize(), g=new THREE.Group();
+  const geo=new THREE.CylinderGeometry(1.2,1.2,40,8,1,true).translate(0,20,0);
+  const mat=new THREE.MeshBasicMaterial({color:'#fff3c4',transparent:true,opacity:0.06,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+  [[-8,12],[10,18],[-14,-6],[20,-2],[33,-28],[24,-44],[-20,25],[6,-14]].forEach(([x,z])=>{
+    const m=new THREE.Mesh(geo,mat); m.position.set(x,W.h(x,z),z); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),sun); g.add(m); });
+  this.el.setObject3D('mesh',g);
+}});
+
+AFRAME.registerComponent('carving-frames',{init(){
+  // [x, z, rotation] inside the cabin: placeholders for your wood carvings
+  const spots=[[-4.87,-2.6,90],[-4.87,-0.4,90],[-4.87,1.9,90],[-1.63,-3.0,-90],[-1.63,-1.0,-90],
+               [-3.2,3.87,180],[-0.6,3.87,180],[2.4,3.87,180],[1.3,0.63,0],[3.6,0.63,0]];
+  spots.forEach(([x,z,ry],i)=>{
+    const f=document.createElement('a-entity');
+    f.setAttribute('position',`${x} 1.7 ${z}`); f.setAttribute('rotation',`0 ${ry} 0`);
+    f.innerHTML=`<a-box width="1.1" height="1.3" depth="0.06" color="#4a2e1a"></a-box>
+      <a-plane width="0.9" height="1.1" position="0 0 0.035" color="#efe3c8"></a-plane>
+      <a-text value="Carving ${i+1}" align="center" color="#6b4a2e" width="2.2" position="0 0 0.04"></a-text>`;
+    this.el.appendChild(f);
+  });
+}});
+
+// Keeps your feet on the ground while walking
+AFRAME.registerComponent('ground-follow',{init(){this.v=new THREE.Vector3();},tick(){
+  const cam=document.querySelector('#cam').getObject3D('camera'); if(!cam)return;
+  cam.getWorldPosition(this.v); this.el.object3D.position.y=W.ground(this.v.x,this.v.z);
+}});
+// Quest: left thumbstick walks
+AFRAME.registerComponent('thumbstick-move',{schema:{speed:{default:4}},
+  init(){this.ax={x:0,y:0}; this.f=new THREE.Vector3(); this.el.addEventListener('thumbstickmoved',e=>{this.ax={x:e.detail.x,y:e.detail.y};});},
+  tick(t,dt){ const {x,y}=this.ax; if(!dt||(Math.abs(x)<0.15&&Math.abs(y)<0.15))return;
+    const cam=document.querySelector('#cam').getObject3D('camera'); cam.getWorldDirection(this.f); this.f.y=0; this.f.normalize();
+    const s=this.data.speed*dt/1000, p=document.querySelector('#rig').object3D.position;
+    p.x+=(this.f.x*-y-this.f.z*x)*s; p.z+=(this.f.z*-y+this.f.x*x)*s; }});
+// Quest: right thumbstick turns
+AFRAME.registerComponent('snap-turn',{init(){ this.ready=true;
+  this.el.addEventListener('thumbstickmoved',e=>{ const x=e.detail.x;
+    if(Math.abs(x)<0.3){this.ready=true;return;}
+    if(this.ready&&Math.abs(x)>0.7){this.ready=false; document.querySelector('#rig').object3D.rotation.y-=Math.sign(x)*Math.PI/6;} }); }});
+</script>
+</head>
+<body>
+<a-scene renderer="antialias: true" shadow="type: pcfsoft" fog="type: exponential; color: #cfe6ee; density: 0.009">
+  <a-sky color="#9fd3f2"></a-sky>
+
+  <!-- Sunlight: if it looks too bright or dark, change the intensity numbers -->
+  <a-entity light="type: hemisphere; color: #e8f6ff; groundColor: #5c7a3a; intensity: 2.0"></a-entity>
+  <a-entity position="60 100 80" light="type: directional; color: #fff0cc; intensity: 2.8; castShadow: true; shadowMapWidth: 2048; shadowMapHeight: 2048; shadowCameraLeft: -130; shadowCameraRight: 130; shadowCameraTop: 130; shadowCameraBottom: -130; shadowCameraNear: 1; shadowCameraFar: 400; shadowBias: -0.0008"></a-entity>
+
+  <a-entity terrain></a-entity>
+  <a-entity trail></a-entity>
+  <a-entity forest></a-entity>
+  <a-entity flowers></a-entity>
+  <a-entity sunbeams></a-entity>
+
+  <!-- ===== Hilltop cabin: enter north door, walk the carving hallway, exit east door ===== -->
+  <a-entity id="cabin" position="0 28 -50" carving-frames>
+    <a-box position="0 0.1 0" width="10" height="0.2" depth="8" color="#6e4b2a" shadow></a-box>
+    <a-box position="-4.5 1.6 -4" width="1" height="3.2" depth="0.2" color="#8b5a2b" shadow></a-box>
+    <a-box position="1.5 1.6 -4" width="7" height="3.2" depth="0.2" color="#8b5a2b" shadow></a-box>
+    <a-box position="-3 2.8 -4" width="2" height="0.8" depth="0.2" color="#8b5a2b" shadow></a-box>
+    <a-box position="0 1.6 4" width="10" height="3.2" depth="0.2" color="#8b5a2b" shadow></a-box>
+    <a-box position="-5 1.6 0" width="0.2" height="3.2" depth="8" color="#8b5a2b" shadow></a-box>
+    <a-box position="5 1.6 -1.5" width="0.2" height="3.2" depth="5" color="#8b5a2b" shadow></a-box>
+    <a-box position="5 1.6 3.5" width="0.2" height="3.2" depth="1" color="#8b5a2b" shadow></a-box>
+    <a-box position="5 2.8 2" width="0.2" height="0.8" depth="2" color="#8b5a2b" shadow></a-box>
+    <a-box position="-1.5 1.6 -1.75" width="0.2" height="3.2" depth="4.5" color="#a0703f" shadow></a-box>
+    <a-box position="1.75 1.6 0.5" width="6.5" height="3.2" depth="0.2" color="#a0703f" shadow></a-box>
+    <a-box position="0 3.25 0" width="10" height="0.1" depth="8" color="#7a4f2a" shadow></a-box>
+    <a-box position="0 4.57 -2.2" rotation="-30 0 0" width="11" height="0.15" depth="5.1" color="#5b3a24" shadow></a-box>
+    <a-box position="0 4.57 2.2" rotation="30 0 0" width="11" height="0.15" depth="5.1" color="#5b3a24" shadow></a-box>
+    <a-triangle vertex-a="-5 5.6 0" vertex-b="-5 3.3 -4" vertex-c="-5 3.3 4" color="#8b5a2b" material="side: double"></a-triangle>
+    <a-triangle vertex-a="5 5.6 0" vertex-b="5 3.3 -4" vertex-c="5 3.3 4" color="#8b5a2b" material="side: double"></a-triangle>
+    <a-box position="0.8 2 -4.13" width="2.6" height="0.7" depth="0.05" color="#5b3a24"></a-box>
+    <a-text value="Welcome" position="0.8 2 -4.17" rotation="0 180 0" align="center" color="#ffe9b0" width="5"></a-text>
+    <a-entity position="-2 2.8 1.5" light="type: point; color: #ffcf8a; intensity: 12; distance: 14; decay: 2"></a-entity>
+  </a-entity>
+
+  <!-- ===== The house (PLACEHOLDER until you describe it) ===== -->
+  <a-entity id="house" position="0 0 0">
+    <a-box position="0 2 0" width="12" height="4" depth="9" color="#c9a46a" shadow></a-box>
+    <a-box position="0 5.47 -2.55" rotation="-30 0 0" width="13" height="0.2" depth="5.9" color="#7a4a2a" shadow></a-box>
+    <a-box position="0 5.47 2.55" rotation="30 0 0" width="13" height="0.2" depth="5.9" color="#7a4a2a" shadow></a-box>
+    <a-triangle vertex-a="-6 6.6 0" vertex-b="-6 4 -4.5" vertex-c="-6 4 4.5" color="#c9a46a" material="side: double"></a-triangle>
+    <a-triangle vertex-a="6 6.6 0" vertex-b="6 4 -4.5" vertex-c="6 4 4.5" color="#c9a46a" material="side: double"></a-triangle>
+    <a-box position="0 0.15 5.5" width="7" height="0.3" depth="2" color="#8a6440" shadow></a-box>
+    <a-box position="0 1.2 4.53" width="1.4" height="2.4" depth="0.08" color="#5b3a24"></a-box>
+    <a-box position="-3.5 2.3 4.53" width="1.6" height="1.2" depth="0.06" color="#bfe6ff"></a-box>
+    <a-box position="3.5 2.3 4.53" width="1.6" height="1.2" depth="0.06" color="#bfe6ff"></a-box>
+    <a-box position="3.5 6.2 -1.5" width="0.8" height="2" depth="0.8" color="#8c8c8c" shadow></a-box>
+    <a-text value="(house placeholder)" position="0 4.4 4.6" align="center" color="#5b3a24" width="6"></a-text>
+  </a-entity>
+
+  <!-- ===== Visitor: starts outside the cabin's north door, facing south ===== -->
+  <a-entity id="rig" position="-3 28 -58.5" rotation="0 180 0" ground-follow>
+    <a-entity id="cam" camera look-controls wasd-controls="acceleration: 120" position="0 1.6 0"></a-entity>
+    <a-entity oculus-touch-controls="hand: left" thumbstick-move></a-entity>
+    <a-entity oculus-touch-controls="hand: right" snap-turn></a-entity>
+  </a-entity>
+</a-scene>
+</body>
+</html>

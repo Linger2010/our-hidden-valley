@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Our Hidden Valley</title>
 <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
 <script>
@@ -153,6 +154,16 @@ AFRAME.registerComponent('ground-follow',{init(){this.v=new THREE.Vector3();},ti
   const cam=document.querySelector('#cam').getObject3D('camera'); if(!cam)return;
   cam.getWorldPosition(this.v); this.el.object3D.position.y=W.ground(this.v.x,this.v.z);
 }});
+// Phone: hold on-screen buttons to walk
+AFRAME.registerComponent('touch-walk',{schema:{speed:{default:4}},
+  init(){ this.dir=0; this.f=new THREE.Vector3();
+    const set=(id,v)=>{ const b=document.getElementById(id);
+      b.addEventListener('pointerdown',e=>{e.preventDefault();this.dir=v;});
+      ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{this.dir=0;})); };
+    set('btn-fwd',1); set('btn-back',-1); },
+  tick(t,dt){ if(!this.dir||!dt)return;
+    const cam=document.querySelector('#cam').getObject3D('camera'); cam.getWorldDirection(this.f); this.f.y=0; this.f.normalize();
+    const s=this.dir*this.data.speed*dt/1000, p=this.el.object3D.position; p.x+=this.f.x*s; p.z+=this.f.z*s; }});
 // Quest: left thumbstick walks
 AFRAME.registerComponent('thumbstick-move',{schema:{speed:{default:4}},
   init(){this.ax={x:0,y:0}; this.f=new THREE.Vector3(); this.el.addEventListener('thumbstickmoved',e=>{this.ax={x:e.detail.x,y:e.detail.y};});},
@@ -168,6 +179,12 @@ AFRAME.registerComponent('snap-turn',{init(){ this.ready=true;
 </script>
 </head>
 <body>
+<!-- Phone walking buttons -->
+<div style="position:fixed;bottom:30px;left:50%;transform:translateX(-50%);z-index:10;display:flex;gap:20px;">
+  <button id="btn-back" style="width:70px;height:70px;border-radius:50%;border:none;font-size:28px;background:rgba(255,255,255,0.75);touch-action:none;user-select:none;-webkit-user-select:none;">▼</button>
+  <button id="btn-fwd" style="width:70px;height:70px;border-radius:50%;border:none;font-size:28px;background:rgba(255,255,255,0.75);touch-action:none;user-select:none;-webkit-user-select:none;">▲</button>
+</div>
+
 <a-scene renderer="antialias: true" shadow="type: pcfsoft" fog="type: exponential; color: #cfe6ee; density: 0.009">
   <a-sky color="#9fd3f2"></a-sky>
 
@@ -220,7 +237,7 @@ AFRAME.registerComponent('snap-turn',{init(){ this.ready=true;
   </a-entity>
 
   <!-- ===== Visitor: starts outside the cabin's north door, facing south ===== -->
-  <a-entity id="rig" position="-3 28 -58.5" rotation="0 180 0" ground-follow>
+  <a-entity id="rig" position="-3 28 -58.5" rotation="0 180 0" ground-follow touch-walk>
     <a-entity id="cam" camera look-controls wasd-controls="acceleration: 120" position="0 1.6 0"></a-entity>
     <a-entity oculus-touch-controls="hand: left" thumbstick-move></a-entity>
     <a-entity oculus-touch-controls="hand: right" snap-turn></a-entity>
